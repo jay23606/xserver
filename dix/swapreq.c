@@ -126,16 +126,6 @@ SProcChangeActivePointerGrab(ClientPtr client)
 }
 
 int _X_COLD
-SProcUngrabKey(ClientPtr client)
-{
-    REQUEST(xUngrabKeyReq);
-    REQUEST_SIZE_MATCH(xUngrabKeyReq);
-    swapl(&stuff->grabWindow);
-    swaps(&stuff->modifiers);
-    return ((*ProcVector[X_UngrabKey]) (client));
-}
-
-int _X_COLD
 SProcTranslateCoords(ClientPtr client)
 {
     REQUEST(xTranslateCoordsReq);
