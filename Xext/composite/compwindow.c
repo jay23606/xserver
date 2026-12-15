@@ -575,9 +575,13 @@ void compWindowDestroy(CallbackListPtr *pcbl, ScreenPtr pScreen, WindowPtr pWin)
     CompWindowPtr cw;
     CompSubwindowsPtr csw;
 
+    ErrorF("IRIS TEST: compWindowDestroy entry\n");
     while ((cw = GetCompWindow(pWin))) {
+        ErrorF("IRIS TEST: compWindowDestroy before client resource %p\n", (void *) cw->clients);
         FreeResource(cw->clients->id, X11_RESTYPE_NONE);
+        ErrorF("IRIS TEST: compWindowDestroy after client resource\n");
     }
+    ErrorF("IRIS TEST: compWindowDestroy after clients\n");
     while ((csw = GetCompSubwindows(pWin))) {
         FreeResource(csw->clients->id, X11_RESTYPE_NONE);
     }

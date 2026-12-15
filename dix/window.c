@@ -1049,9 +1049,12 @@ DeleteWindow(void *value, XID wid)
     WindowPtr pParent;
     WindowPtr pWin = (WindowPtr) value;
 
+    ErrorF("IRIS TEST: DeleteWindow before UnmapWindow\n");
     UnmapWindow(pWin, FALSE);
+    ErrorF("IRIS TEST: DeleteWindow after UnmapWindow\n");
 
     CrushTree(pWin);
+    ErrorF("IRIS TEST: DeleteWindow after CrushTree\n");
 
     pParent = pWin->parent;
     if (wid && pParent && SubStrSend(pWin, pParent)) {
@@ -1060,7 +1063,9 @@ DeleteWindow(void *value, XID wid)
         DeliverEvents(pWin, &event, 1, NullWindow);
     }
 
+    ErrorF("IRIS TEST: DeleteWindow before FreeWindowResources\n");
     FreeWindowResources(pWin);
+    ErrorF("IRIS TEST: DeleteWindow after FreeWindowResources\n");
     if (pParent) {
         if (pParent->firstChild == pWin)
             pParent->firstChild = pWin->nextSib;
