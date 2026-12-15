@@ -66,13 +66,14 @@ static void test_fail(const char *reason)
 /** @brief Match Xvfb's XRGB8888 root visual and backing storage. */
 static bool test_pixel_format_matches(PixmapPtr pixmap, void *data)
 {
+    const IrisPackedPixelFormatRec *format = data;
     ScreenPtr screen;
     VisualPtr visual = NULL;
     int i;
 
-    (void) data;
-    if (!pixmap || pixmap->drawable.depth != 24 ||
-        pixmap->drawable.bitsPerPixel != 32) {
+    if (!pixmap || !format || pixmap->drawable.depth != 24 ||
+        pixmap->drawable.bitsPerPixel != 32 ||
+        format->bits_per_pixel != pixmap->drawable.bitsPerPixel) {
         return false;
     }
 
@@ -88,9 +89,13 @@ static bool test_pixel_format_matches(PixmapPtr pixmap, void *data)
         visual->redMask == 0x00ff0000UL &&
         visual->greenMask == 0x0000ff00UL &&
         visual->blueMask == 0x000000ffUL &&
-        visual->offsetRed == 16 &&
-        visual->offsetGreen == 8 &&
-        visual->offsetBlue == 0;
+        visual->offsetRed == 16 && format->red_offset == 16 &&
+        format->red_width == 8 &&
+        visual->offsetGreen == 8 && format->green_offset == 8 &&
+        format->green_width == 8 &&
+        visual->offsetBlue == 0 && format->blue_offset == 0 &&
+        format->blue_width == 8 &&
+        format->alpha_offset == 0 && format->alpha_width == 0;
 }
 
 /** @brief Drain callback for the synchronous fake test backend. */
