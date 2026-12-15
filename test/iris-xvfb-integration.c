@@ -249,7 +249,7 @@ static void test_draw(WindowPtr window, ScreenPtr screen)
     values[0].val = GXcopy;
     values[1].val = 0xff;
     values[2].val = FillSolid;
-    TEST_CHECK(ChangeGC(NULL, gc, GCFunction | GCForeground | GCFillStyle,
+    TEST_CHECK(ChangeGC(serverClient, gc, GCFunction | GCForeground | GCFillStyle,
                         values) == Success, "ChangeGC failed");
 
     ValidateGC((DrawablePtr) window, gc);
@@ -428,7 +428,7 @@ static void test_run(ScreenPtr screen)
                "test producer or Generation resources survived cleanup");
 
     ErrorF("IRIS Xvfb integration test: PASS\n");
-    GiveUp(0);
+    exit(0);
 }
 
 /** @brief Run the integration test after the real root Window is initialized. */
