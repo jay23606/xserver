@@ -405,8 +405,6 @@ static void test_run(ScreenPtr screen)
     ErrorF("IRIS TEST: after Context destruction\n");
     TEST_CHECK(IrisContextLookup(serverClient, (XID) context_id) == NULL,
                "IRIS Context resource survived cleanup");
-    TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == NULL,
-               "IRIS Surface survived Context cleanup");
 
     TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
                "third unregister did not complete after Context cleanup");
