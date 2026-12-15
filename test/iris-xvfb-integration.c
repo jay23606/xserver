@@ -63,12 +63,34 @@ static void test_fail(const char *reason)
         } \
     } while (0)
 
-/** @brief Match the Xvfb depth-24, 32-bpp backing format. */
+/** @brief Match Xvfb's XRGB8888 root visual and backing storage. */
 static bool test_pixel_format_matches(PixmapPtr pixmap, void *data)
 {
+    ScreenPtr screen;
+    VisualPtr visual = NULL;
+    int i;
+
     (void) data;
-    return pixmap && pixmap->drawable.depth == 24 &&
-        pixmap->drawable.bitsPerPixel == 32;
+    if (!pixmap || pixmap->drawable.depth != 24 ||
+        pixmap->drawable.bitsPerPixel != 32) {
+        return false;
+    }
+
+    screen = pixmap->drawable.pScreen;
+    for (i = 0; screen && i < screen->numVisuals; i++) {
+        if (screen->visuals[i].vid == screen->rootVisual) {
+            visual = &screen->visuals[i];
+            break;
+        }
+    }
+
+    return visual && visual->class == TrueColor &&
+        visual->redMask == 0x00ff0000UL &&
+        visual->greenMask == 0x0000ff00UL &&
+        visual->blueMask == 0x000000ffUL &&
+        visual->offsetRed == 16 &&
+        visual->offsetGreen == 8 &&
+        visual->offsetBlue == 0;
 }
 
 /** @brief Drain callback for the synchronous fake test backend. */
@@ -264,6 +286,13 @@ static void test_run(ScreenPtr screen)
                "manual Composite redirection failed");
     TEST_CHECK(CompositeWindowManualRedirectOwner(serverClient, window),
                "server client does not own manual Composite redirection");
+    PixmapPtr backing = screen->GetWindowPixmap(window);
+    TEST_CHECK(backing &&
+               backing->drawable.width == window->drawable.width &&
+               backing->drawable.height == window->drawable.height &&
+               backing->drawable.depth == window->drawable.depth &&
+               backing->drawable.bitsPerPixel == 32,
+               "Composite backing Pixmap geometry or layout is incorrect");
 
     IrisImageDescriptionPtr description = IrisImageDescriptionCreate(NULL, NULL);
     TEST_CHECK(description != NULL, "ImageDescription creation failed");
@@ -329,6 +358,10 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(IrisFrameGenerationBuffer(test_generation) == test_buffer &&
                test_buffer && test_buffer->magic == TEST_BUFFER_MAGIC,
                "published Generation does not retain the fake producer buffer");
+    TEST_CHECK(screen->GetWindowPixmap(window) == backing &&
+               test_buffer->width == backing->drawable.width &&
+               test_buffer->height == backing->drawable.height,
+               "snapshot Generation geometry differs from the Composite backing Pixmap");
 
     IrisBufferExportRec export;
     uint64_t token = 0;
