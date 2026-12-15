@@ -397,17 +397,23 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == NULL,
                "IRIS Surface survived Context cleanup");
 
+    ErrorF("IRIS TEST: before final unregister\n");
     TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
                "third unregister did not complete after Context cleanup");
+    ErrorF("IRIS TEST: after final unregister\n");
     TEST_CHECK(test_destroy_calls == 2,
                "producer destroy callback was not called exactly twice");
     TEST_CHECK(IrisScreenSurfaceCapabilities(screen) == 0,
                "Screen capabilities survived backend unregister");
 
     IrisImageDescriptionUnref(description);
+    ErrorF("IRIS TEST: after description unref\n");
     IrisPixelFormatUnref(format);
+    ErrorF("IRIS TEST: after format unref\n");
 
+    ErrorF("IRIS TEST: before FreeResource window\n");
     FreeResource(window_id, X11_RESTYPE_NONE);
+    ErrorF("IRIS TEST: after FreeResource window\n");
     void *resource = NULL;
     TEST_CHECK(dixLookupResourceByType(&resource, window_id,
                                        X11_RESTYPE_WINDOW, serverClient,
@@ -415,6 +421,7 @@ static void test_run(ScreenPtr screen)
                "test Window resource survived cleanup");
     TEST_CHECK(test_buffer == NULL && test_generation == NULL,
                "test producer or Generation resources survived cleanup");
+    ErrorF("IRIS TEST: PASS before exit\n");
     exit(0);
 }
 
