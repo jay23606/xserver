@@ -151,8 +151,6 @@ static bool test_process_snapshot(IrisSourceSnapshotPtr snapshot)
         IrisSourceSnapshotUnref(snapshot);
         return true;
     }
-
-    ErrorF("IRIS Xvfb integration test: lease quarantined\\n");
     IrisFrameGenerationUnref(test_generation);
     test_generation = generation;
     test_buffer = buffer;
@@ -261,9 +259,10 @@ static void test_draw(WindowPtr window, ScreenPtr screen)
 }
 
 /** @brief Exercise the complete DIX/Composite/Damage/IRIS lifecycle. */
+static void test_run(ScreenPtr screen) _X_NORETURN;
+
 static void test_run(ScreenPtr screen)
 {
-    ErrorF("IRIS Xvfb integration test: start\\n");
     TEST_CHECK(screen && screen->root, "PostInitRootWindow supplied no root");
     TEST_CHECK(IrisScreenRegisterQueueDrain(screen, test_finish_queue),
                "queue-drain backend registration failed");
@@ -277,8 +276,6 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(IrisScreenSetSurfaceCapabilities(screen,
                                                 IRIS_SURFACE_CAP_REQUIRED),
                "full test backend capability registration failed");
-
-    ErrorF("IRIS Xvfb integration test: backend registered\\n");
     XID window_id = FakeClientID(0);
     int error = Success;
     WindowPtr window = dixCreateWindow(window_id, screen->root, 20, 30, 128, 64, 0,
@@ -295,7 +292,6 @@ static void test_run(ScreenPtr screen)
                "manual Composite redirection failed");
     TEST_CHECK(CompositeWindowManualRedirectOwner(serverClient, window),
                "server client does not own manual Composite redirection");
-    ErrorF("IRIS Xvfb integration test: window redirected\\n");
     PixmapPtr backing = screen->GetWindowPixmap(window);
     TEST_CHECK(backing &&
                backing->drawable.width == window->drawable.width &&
@@ -321,7 +317,6 @@ static void test_run(ScreenPtr screen)
         test_pixel_format_matches, &packed);
     TEST_CHECK(format != NULL, "PixelFormat creation failed");
     XID context_id = FakeClientID(0);
-    ErrorF("IRIS Xvfb integration test: formats created\\n");
     IrisContextPtr context = IrisContextCreate(serverClient, context_id, screen);
     TEST_CHECK(context != NULL, "IRIS Context creation failed");
     IrisSurfacePtr surface = IrisSurfaceSubscribe(context, serverClient, window,
@@ -330,16 +325,12 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(surface != NULL, "IRIS Surface subscription failed");
     TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == surface,
                "Surface is not attached to the real DIX Window");
-
-    ErrorF("IRIS Xvfb integration test: surface subscribed\\n");
     ProcessWorkQueue();
     TEST_CHECK(!test_failed, "initial Damage/work-queue snapshot failed");
     IrisFrameGenerationPtr baseline = IrisSurfaceCurrentGeneration(surface);
     TEST_CHECK(baseline != NULL, "initial Surface generation was not published");
     uint64_t baseline_revision = IrisFrameGenerationRevision(baseline);
     IrisFrameGenerationUnref(baseline);
-
-    ErrorF("IRIS Xvfb integration test: baseline generation ready\\n");
     test_draw(window, screen);
     TEST_CHECK(!test_failed, "drawing-triggered Damage/work-queue snapshot failed");
     TEST_CHECK(test_snapshot_count >= 2,
@@ -375,8 +366,6 @@ static void test_run(ScreenPtr screen)
                test_buffer->width == backing->drawable.width &&
                test_buffer->height == backing->drawable.height,
                "snapshot Generation geometry differs from the Composite backing Pixmap");
-
-    ErrorF("IRIS Xvfb integration test: snapshot assertions passed\\n");
     IrisBufferExportRec export;
     uint64_t token = 0;
     TEST_CHECK(IrisFrameGenerationPrepareAcquire(serverClient, context,
@@ -402,19 +391,19 @@ static void test_run(ScreenPtr screen)
 
     IrisFrameGenerationUnref(test_generation);
     test_generation = NULL;
-    TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
-               "third unregister did not complete after the last Generation ref");
-    TEST_CHECK(test_destroy_calls == 2,
-               "producer destroy callback was not called exactly twice");
-    TEST_CHECK(IrisScreenSurfaceCapabilities(screen) == 0,
-               "Screen capabilities survived backend unregister");
-
-    ErrorF("IRIS Xvfb integration test: screen unregistered\\n");
     IrisContextDestroy(context);
     TEST_CHECK(IrisContextLookup(serverClient, (XID) context_id) == NULL,
                "IRIS Context resource survived cleanup");
     TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == NULL,
                "IRIS Surface survived Context cleanup");
+
+    TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
+               "third unregister did not complete after Context cleanup");
+    TEST_CHECK(test_destroy_calls == 2,
+               "producer destroy callback was not called exactly twice");
+    TEST_CHECK(IrisScreenSurfaceCapabilities(screen) == 0,
+               "Screen capabilities survived backend unregister");
+
     IrisImageDescriptionUnref(description);
     IrisPixelFormatUnref(format);
 
@@ -426,8 +415,6 @@ static void test_run(ScreenPtr screen)
                "test Window resource survived cleanup");
     TEST_CHECK(test_buffer == NULL && test_generation == NULL,
                "test producer or Generation resources survived cleanup");
-
-    ErrorF("IRIS Xvfb integration test: PASS\n");
     exit(0);
 }
 
