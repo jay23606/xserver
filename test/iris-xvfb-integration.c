@@ -1,0 +1,402 @@
+/* SPDX-License-Identifier: X11 OR MIT OR AGPL-3.0-or-later
+ *
+ * Copyright © 2026 Enrico Weigelt, metux IT consult <info@metux.net>
+ *
+ * Test-only Xvfb extension exercising the real DIX/Composite/Damage/IRIS path.
+ */
+
+#include <dix-config.h>
+
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include <X11/X.h>
+#include <X11/Xproto.h>
+#include <X11/extensions/composite.h>
+
+#include "callback.h"
+#include "dix/dix_priv.h"
+#include "dix/window_priv.h"
+#include "gc.h"
+#include "gcstruct.h"
+#include "include/resource.h"
+#include "include/window.h"
+#include "windowstr.h"
+#include "pixmapstr.h"
+#include "scrnintstr.h"
+#include "os.h"
+#include "Xext/composite/compositeext_intern.h"
+#include "Xext/composite/compositeext_priv.h"
+#include "Xext/iris/iris_priv.h"
+
+extern ClientPtr serverClient;
+extern CallbackListPtr PostInitRootWindowCallback;
+
+#define TEST_BUFFER_MAGIC 0x49524953u
+
+typedef struct {
+    uint32_t magic;
+    uint32_t width;
+    uint32_t height;
+} TestBufferRec;
+
+static IrisFrameGenerationPtr test_generation;
+static TestBufferRec *test_buffer;
+static IrisWindowGeometryRec test_snapshot_geometry;
+static uint64_t test_snapshot_revision;
+static unsigned int test_snapshot_count;
+static unsigned int test_destroy_calls;
+static bool test_failed;
+
+static void test_fail(const char *reason)
+{
+    FatalError("IRIS Xvfb integration test: %s\n", reason);
+}
+
+#define TEST_CHECK(condition, reason) \
+    do { \
+        if (!(condition)) { \
+            test_fail(reason); \
+        } \
+    } while (0)
+
+static bool test_pixel_format_matches(PixmapPtr pixmap, void *data)
+{
+    (void) data;
+    return pixmap && pixmap->drawable.depth == 24 &&
+        pixmap->drawable.bitsPerPixel == 32;
+}
+
+static bool test_finish_queue(ScreenPtr screen)
+{
+    (void) screen;
+    return true;
+}
+
+static bool test_quiesce(ScreenPtr screen)
+{
+    (void) screen;
+    return true;
+}
+
+static bool test_process_snapshot(IrisSourceSnapshotPtr snapshot)
+{
+    IrisFrameGenerationPtr generation;
+    IrisWindowGeometryRec geometry;
+    TestBufferRec *buffer;
+    uint64_t revision = IrisSourceSnapshotRevision(snapshot);
+
+    IrisSourceSnapshotWindowGeometry(snapshot, &geometry);
+    buffer = calloc(1, sizeof(*buffer));
+    if (!buffer) {
+        test_failed = true;
+        if (!IrisSourceSnapshotProducerComplete(snapshot, false)) {
+            IrisSourceSnapshotAbort(snapshot);
+        }
+        IrisSourceSnapshotUnref(snapshot);
+        return true;
+    }
+
+    buffer->magic = TEST_BUFFER_MAGIC;
+    buffer->width = geometry.width;
+    buffer->height = geometry.height;
+    if (!IrisSourceSnapshotProducerComplete(snapshot, true)) {
+        free(buffer);
+        IrisSourceSnapshotAbort(snapshot);
+        test_failed = true;
+        IrisSourceSnapshotUnref(snapshot);
+        return true;
+    }
+
+    generation = IrisSourceSnapshotPublish(snapshot, buffer, free);
+    if (!generation) {
+        free(buffer);
+        IrisSourceSnapshotAbort(snapshot);
+        test_failed = true;
+        IrisSourceSnapshotUnref(snapshot);
+        return true;
+    }
+
+    IrisFrameGenerationUnref(test_generation);
+    test_generation = generation;
+    test_buffer = buffer;
+    test_snapshot_revision = revision;
+    test_snapshot_geometry = geometry;
+    test_snapshot_count++;
+    IrisSourceSnapshotUnref(snapshot);
+    return true;
+}
+
+static bool test_export_buffer(ScreenPtr screen, void *data,
+                               IrisBufferExportRec *export)
+{
+    TestBufferRec *buffer = data;
+
+    (void) screen;
+    if (!buffer || buffer != test_buffer ||
+        buffer->magic != TEST_BUFFER_MAGIC || !export) {
+        return false;
+    }
+
+    export->object_fds[0] = open("/dev/null", O_RDONLY);
+    if (export->object_fds[0] < 0) {
+        return false;
+    }
+    export->producer_fence_fd = open("/dev/null", O_RDONLY);
+    if (export->producer_fence_fd < 0) {
+        close(export->object_fds[0]);
+        export->object_fds[0] = -1;
+        return false;
+    }
+
+    export->width = buffer->width;
+    export->height = buffer->height;
+    export->fourcc = 0x34325258u;
+    export->modifier = 0;
+    export->plane_count = 1;
+    export->object_count = 1;
+    export->strides[0] = buffer->width * 4;
+    export->offsets[0] = 0;
+    export->object_index[0] = 0;
+    return true;
+}
+
+static bool test_queue_release_fence(ScreenPtr screen, int fd)
+{
+    (void) screen;
+    return fd >= 0 && close(fd) == 0;
+}
+
+static bool test_destroy_buffer(ScreenPtr screen, void *data)
+{
+    TestBufferRec *buffer = data;
+
+    (void) screen;
+    if (!buffer || buffer != test_buffer ||
+        buffer->magic != TEST_BUFFER_MAGIC) {
+        return false;
+    }
+
+    if (test_destroy_calls == 0) {
+        test_destroy_calls++;
+        return false;
+    }
+    if (test_destroy_calls == 1) {
+        test_destroy_calls++;
+        buffer->magic = 0;
+        free(buffer);
+        test_buffer = NULL;
+        return true;
+    }
+
+    return false;
+}
+
+static void test_draw(WindowPtr window, ScreenPtr screen)
+{
+    ChangeGCVal values[3];
+    GCPtr gc;
+    xRectangle rect = {
+        .x = 1,
+        .y = 1,
+        .width = 32,
+        .height = 32,
+    };
+
+    gc = GetScratchGC(window->drawable.depth, screen);
+    TEST_CHECK(gc != NULL, "GetScratchGC failed");
+
+    values[0].val = GXcopy;
+    values[1].val = 0xff;
+    values[2].val = FillSolid;
+    TEST_CHECK(ChangeGC(NULL, gc, GCFunction | GCForeground | GCFillStyle,
+                        values) == Success, "ChangeGC failed");
+
+    ValidateGC((DrawablePtr) window, gc);
+    TEST_CHECK(gc->ops && gc->ops->PolyFillRect,
+               "validated GC has no PolyFillRect operation");
+    gc->ops->PolyFillRect((DrawablePtr) window, gc, 1, &rect);
+    FreeScratchGC(gc);
+    ProcessWorkQueue();
+}
+
+static void test_run(ScreenPtr screen)
+{
+    IrisBufferExportRec export;
+    IrisFrameGenerationPtr baseline;
+    IrisImageDescriptionPtr description;
+    IrisPixelFormatPtr format;
+    IrisPackedPixelFormatRec packed = {
+        .bits_per_pixel = 32,
+        .red_offset = 16,
+        .red_width = 8,
+        .green_offset = 8,
+        .green_width = 8,
+        .blue_offset = 0,
+        .blue_width = 8,
+        .alpha_offset = 0,
+        .alpha_width = 0,
+    };
+    IrisContextPtr context;
+    IrisSurfacePtr surface;
+    IrisWindowGeometryRec generation_geometry;
+    WindowPtr window;
+    TestBufferRec *saved_buffer;
+    uint64_t baseline_revision;
+    uint64_t context_id = FakeClientID(0);
+    uint64_t token = 0;
+    XID window_id = FakeClientID(0);
+    void *resource = NULL;
+    int error = Success;
+
+    TEST_CHECK(screen && screen->root, "PostInitRootWindow supplied no root");
+    TEST_CHECK(IrisScreenRegisterQueueDrain(screen, test_finish_queue),
+               "queue-drain backend registration failed");
+    TEST_CHECK(IrisScreenRegisterSnapshotProcessor(screen, test_process_snapshot,
+                                                   test_quiesce),
+               "snapshot processor registration failed");
+    TEST_CHECK(IrisScreenRegisterBufferHandoff(screen, test_export_buffer,
+                                               test_queue_release_fence,
+                                               test_destroy_buffer),
+               "buffer handoff registration failed");
+    TEST_CHECK(IrisScreenSetSurfaceCapabilities(screen,
+                                                IRIS_SURFACE_CAP_REQUIRED),
+               "full test backend capability registration failed");
+
+    window = dixCreateWindow(window_id, screen->root, 20, 30, 128, 64, 0,
+                             InputOutput, 0, NULL,
+                             screen->root->drawable.depth, serverClient,
+                             CopyFromParent, &error);
+    TEST_CHECK(window && error == Success, "dixCreateWindow failed");
+    TEST_CHECK(AddResource(window_id, X11_RESTYPE_WINDOW, window),
+               "window resource registration failed");
+    TEST_CHECK(MapWindow(window, serverClient) == Success && window->viewable,
+               "MapWindow failed");
+    TEST_CHECK(compRedirectWindow(serverClient, window,
+                                  CompositeRedirectManual) == Success,
+               "manual Composite redirection failed");
+    TEST_CHECK(CompositeWindowManualRedirectOwner(serverClient, window),
+               "server client does not own manual Composite redirection");
+
+    description = IrisImageDescriptionCreate(NULL, NULL);
+    TEST_CHECK(description != NULL, "ImageDescription creation failed");
+    format = IrisPixelFormatCreatePacked(test_pixel_format_matches, &packed);
+    TEST_CHECK(format != NULL, "PixelFormat creation failed");
+    context = IrisContextCreate(serverClient, (XID) context_id, screen);
+    TEST_CHECK(context != NULL, "IRIS Context creation failed");
+    surface = IrisSurfaceSubscribe(context, serverClient, window, description,
+                                   format, IRIS_ALPHA_NONE);
+    TEST_CHECK(surface != NULL, "IRIS Surface subscription failed");
+    TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == surface,
+               "Surface is not attached to the real DIX Window");
+
+    ProcessWorkQueue();
+    TEST_CHECK(!test_failed, "initial Damage/work-queue snapshot failed");
+    baseline = IrisSurfaceCurrentGeneration(surface);
+    TEST_CHECK(baseline != NULL, "initial Surface generation was not published");
+    baseline_revision = IrisFrameGenerationRevision(baseline);
+    IrisFrameGenerationUnref(baseline);
+
+    test_draw(window, screen);
+    TEST_CHECK(!test_failed, "drawing-triggered Damage/work-queue snapshot failed");
+    TEST_CHECK(test_snapshot_count >= 2,
+               "initial and drawing-triggered snapshots were not both processed");
+    TEST_CHECK(test_generation != NULL,
+               "drawing did not publish an IRIS Generation");
+    TEST_CHECK(test_snapshot_revision > baseline_revision &&
+               test_snapshot_revision >= 2,
+               "drawing did not advance the source revision");
+    TEST_CHECK(IrisFrameGenerationRevision(test_generation) ==
+               test_snapshot_revision,
+               "Generation source revision differs from its snapshot");
+
+    IrisFrameGenerationWindowGeometry(test_generation, &generation_geometry);
+    TEST_CHECK(generation_geometry.width == window->drawable.width &&
+               generation_geometry.height == window->drawable.height &&
+               generation_geometry.x == window->drawable.x &&
+               generation_geometry.y == window->drawable.y &&
+               generation_geometry.border_width == window->borderWidth,
+               "Generation geometry differs from the real DIX Window");
+    TEST_CHECK(generation_geometry.width == test_snapshot_geometry.width &&
+               generation_geometry.height == test_snapshot_geometry.height &&
+               generation_geometry.x == test_snapshot_geometry.x &&
+               generation_geometry.y == test_snapshot_geometry.y &&
+               generation_geometry.border_width ==
+                   test_snapshot_geometry.border_width,
+               "published Generation geometry differs from its source snapshot");
+    TEST_CHECK(IrisFrameGenerationBuffer(test_generation) == test_buffer &&
+               test_buffer && test_buffer->magic == TEST_BUFFER_MAGIC,
+               "published Generation does not retain the fake producer buffer");
+
+    TEST_CHECK(IrisFrameGenerationPrepareAcquire(serverClient, context,
+                                                  test_generation, &token,
+                                                  &export),
+               "production-path Generation lease preparation failed");
+    TEST_CHECK(IrisFrameGenerationAbortAcquire(serverClient, token, true),
+               "production-path partial-publication quarantine failed");
+
+    saved_buffer = test_buffer;
+    TEST_CHECK(!IrisScreenUnregisterQueueDrain(screen),
+               "first unregister unexpectedly succeeded");
+    TEST_CHECK(test_destroy_calls == 1 && test_buffer == saved_buffer &&
+               IrisFrameGenerationBuffer(test_generation) == saved_buffer &&
+               saved_buffer->magic == TEST_BUFFER_MAGIC,
+               "failed destroy callback changed the producer object or ownership");
+
+    TEST_CHECK(!IrisScreenUnregisterQueueDrain(screen),
+               "second unregister ignored the test-held Generation reference");
+    TEST_CHECK(test_destroy_calls == 2 && test_buffer == NULL &&
+               IrisFrameGenerationBuffer(test_generation) == NULL,
+               "successful destroy callback did not clear the producer buffer");
+
+    IrisFrameGenerationUnref(test_generation);
+    test_generation = NULL;
+    TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
+               "third unregister did not complete after the last Generation ref");
+    TEST_CHECK(test_destroy_calls == 2,
+               "producer destroy callback was not called exactly twice");
+    TEST_CHECK(IrisScreenSurfaceCapabilities(screen) == 0,
+               "Screen capabilities survived backend unregister");
+
+    IrisContextDestroy(context);
+    TEST_CHECK(IrisContextLookup(serverClient, (XID) context_id) == NULL,
+               "IRIS Context resource survived cleanup");
+    TEST_CHECK(IrisSurfaceForDrawable((DrawablePtr) window) == NULL,
+               "IRIS Surface survived Context cleanup");
+    IrisImageDescriptionUnref(description);
+    IrisPixelFormatUnref(format);
+
+    FreeResource(window_id, X11_RESTYPE_NONE);
+    TEST_CHECK(dixLookupResourceByType(&resource, window_id,
+                                       X11_RESTYPE_WINDOW, serverClient,
+                                       DixReadAccess) != Success,
+               "test Window resource survived cleanup");
+    TEST_CHECK(test_buffer == NULL && test_generation == NULL,
+               "test producer or Generation resources survived cleanup");
+
+    ErrorF("IRIS Xvfb integration test: PASS\n");
+    GiveUp(0);
+}
+
+static void test_post_init_root_window(CallbackListPtr *pcbl,
+                                       void *closure, void *call_data)
+{
+    ScreenPtr screen = call_data;
+
+    if (!screen || screen->myNum != 0) {
+        return;
+    }
+
+    DeleteCallback(pcbl, test_post_init_root_window, closure);
+    test_run(screen);
+}
+
+void IrisXvfbIntegrationExtensionInit(void)
+{
+    if (!AddCallback(&PostInitRootWindowCallback,
+                     test_post_init_root_window, NULL)) {
+        FatalError("IRIS Xvfb integration test: PostInitRootWindow callback registration failed\n");
+    }
+}

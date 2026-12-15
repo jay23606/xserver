@@ -119,6 +119,17 @@ if get_option('xvfb')
         suite: 'xvfb'
     )
 
+    test('iris-xvfb-integration',
+        xvfb_iris_integration_server,
+        args: [
+            '-displayfd', '1',
+            '-nolisten', 'tcp',
+            '-screen', 'scrn', '1280x1024x24',
+        ],
+        timeout: 60,
+        suite: 'xvfb',
+    )
+
     if rendercheck.found()
         foreach rctest: rendercheck_tests
             test(rctest[0],

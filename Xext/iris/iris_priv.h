@@ -150,8 +150,10 @@ _X_EXPORT bool IrisScreenRegisterSnapshotProcessor(
  * Export returns owned FDs; release-fence callback takes ownership on every path.
  * destroy_buffer drops the producer object without reusing its storage; exported
  * DMA-BUF references must remain independently valid until their owners close them.
- * On false it must leave the producer object fully intact and retain ownership;
- * on true it must have completed destruction and relinquished ownership.
+ * On false it must leave the producer object fully intact, perform no partial
+ * destruction or ownership transfer, and retain ownership; retrying the callback
+ * with the same object must be safe. On true it must have completed destruction
+ * and relinquished ownership.
  */
 _X_EXPORT bool IrisScreenRegisterBufferHandoff(
     ScreenPtr screen,
