@@ -316,7 +316,9 @@ compFreeClientWindow(WindowPtr pWin, XID id)
         if (ccw->id == id) {
             *prev = ccw->next;
             if (ccw->update == CompositeRedirectManual) {
+                ErrorF("IRIS TEST: compFreeClientWindow before redirect-lost\\n");
                 IrisWindowManualRedirectLost(pWin);
+                ErrorF("IRIS TEST: compFreeClientWindow after redirect-lost\\n");
                 cw->update = CompositeRedirectAutomatic;
             }
             free(ccw);

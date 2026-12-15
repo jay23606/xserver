@@ -779,15 +779,21 @@ static void iris_surface_revoke(IrisSurfacePtr surface, bool invalidate) {
     }
 
     if (invalidate) {
+        ErrorF("IRIS TEST: revoke before DRI2 invalidation\\n");
         iris_surface_invalidate_dri2(surface->window);
+        ErrorF("IRIS TEST: revoke after DRI2 invalidation\\n");
     }
+    ErrorF("IRIS TEST: revoke before generation drop\\n");
     iris_surface_drop_generation(surface);
+    ErrorF("IRIS TEST: revoke after generation drop\\n");
 
     if (surface->damage) {
         DamagePtr damage = surface->damage;
 
         surface->damage = NULL;
+        ErrorF("IRIS TEST: revoke before DamageDestroy\\n");
         DamageDestroy(damage);
+        ErrorF("IRIS TEST: revoke after DamageDestroy\\n");
     }
 
     epoch = surface->current_epoch;
