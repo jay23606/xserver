@@ -2826,18 +2826,28 @@ UnmapWindow(WindowPtr pWin, Bool fromConfigure)
     ScreenPtr pScreen = pWin->drawable.pScreen;
     WindowPtr pLayerWin = pWin;
 
+    ErrorF("IRIS TEST: UnmapWindow state mapped=%d realized=%d viewable=%d parent=%p screen=%p mark=%p markwin=%p validate=%p expose=%p\\n", pWin->mapped, wasRealized, wasViewable, (void *) pWin->parent, (void *) pScreen, (void *) pScreen->MarkOverlappedWindows, (void *) pScreen->MarkWindow, (void *) pScreen->ValidateTree, (void *) pScreen->HandleExposures);
     if ((!pWin->mapped) || (!(pParent = pWin->parent)))
         return Success;
-    if (SubStrSend(pWin, pParent))
+    if (SubStrSend(pWin, pParent)) {
+        ErrorF("IRIS TEST: UnmapWindow before DeliverUnmapNotify\\n");
         DeliverUnmapNotify(pWin, fromConfigure);
+        ErrorF("IRIS TEST: UnmapWindow after DeliverUnmapNotify\\n");
+    }
     if (wasViewable && !fromConfigure) {
         pWin->valdata = UnmapValData;
+        ErrorF("IRIS TEST: UnmapWindow before MarkOverlappedWindows\\n");
         (*pScreen->MarkOverlappedWindows) (pWin, pWin->nextSib, &pLayerWin);
+        ErrorF("IRIS TEST: UnmapWindow after MarkOverlappedWindows layer=%p parent=%p\\n", (void *) pLayerWin, (void *) pLayerWin->parent);
         (*pScreen->MarkWindow) (pLayerWin->parent);
+        ErrorF("IRIS TEST: UnmapWindow after MarkWindow\\n");
     }
     pWin->mapped = FALSE;
-    if (wasRealized)
+    if (wasRealized) {
+        ErrorF("IRIS TEST: UnmapWindow before UnrealizeTree\\n");
         UnrealizeTree(pWin, fromConfigure);
+        ErrorF("IRIS TEST: UnmapWindow after UnrealizeTree\\n");
+    }
     if (wasViewable && !fromConfigure) {
         (*pScreen->ValidateTree) (pLayerWin->parent, pWin, VTUnmap);
         (*pScreen->HandleExposures) (pLayerWin->parent);
