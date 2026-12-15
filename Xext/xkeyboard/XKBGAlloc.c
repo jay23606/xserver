@@ -36,6 +36,7 @@ THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #include "inputstr.h"
 #include <xkbsrv.h>
 #include "xkbgeom_priv.h"
+#include "os/xrealloc_priv.h"
 
 /***====================================================================***/
 
@@ -389,7 +390,7 @@ XkbGeomRealloc(void **buffer, int szItems, int nrItems,
                int itemSize, XkbGeomClearance clearance)
 {
     void *items;
-    int clearBegin;
+    xrealloc_result result;
 
     /* Check validity of arguments. */
     if (!buffer)
@@ -398,25 +399,25 @@ XkbGeomRealloc(void **buffer, int szItems, int nrItems,
     if (!((items && (szItems > 0)) || (!items && !szItems)))
         return FALSE;
     /* Check if there is need to resize. */
-    if (nrItems != szItems)
-        if (!(items = reallocarray(items, nrItems, itemSize)))
-            return FALSE;
-    /* Clear specified items to zero. */
-    switch (clearance) {
-    case XKB_GEOM_CLEAR_EXCESS:
-        clearBegin = szItems;
-        break;
-    case XKB_GEOM_CLEAR_ALL:
-        clearBegin = 0;
-        break;
-    case XKB_GEOM_CLEAR_NONE:
-    default:
-        clearBegin = nrItems;
-        break;
+    if (nrItems != szItems) {
+        if (clearance == XKB_GEOM_CLEAR_EXCESS ||
+            clearance == XKB_GEOM_CLEAR_ALL) {
+            result = xreallocarrayzero(items,
+                                       clearance == XKB_GEOM_CLEAR_ALL ? 0 :
+                                       szItems, nrItems, itemSize);
+            if (!result.success)
+                return FALSE;
+            items = result.ptr;
+        }
+        else {
+            items = reallocarray(items, nrItems, itemSize);
+            if (!items)
+                return FALSE;
+        }
     }
-    if (items && (clearBegin < nrItems))
-        memset((char *) items + (clearBegin * itemSize), 0,
-               (nrItems - clearBegin) * itemSize);
+    else if (clearance == XKB_GEOM_CLEAR_ALL && items) {
+        memset(items, 0, nrItems * itemSize);
+    }
     *buffer = items;
     return TRUE;
 }
