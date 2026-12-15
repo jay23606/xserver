@@ -234,7 +234,6 @@ static void test_draw(WindowPtr window, ScreenPtr screen)
 /** @brief Exercise the complete DIX/Composite/Damage/IRIS lifecycle. */
 static void test_run(ScreenPtr screen)
 {
-
     TEST_CHECK(screen && screen->root, "PostInitRootWindow supplied no root");
     TEST_CHECK(IrisScreenRegisterQueueDrain(screen, test_finish_queue),
                "queue-drain backend registration failed");
@@ -249,6 +248,7 @@ static void test_run(ScreenPtr screen)
                                                 IRIS_SURFACE_CAP_REQUIRED),
                "full test backend capability registration failed");
 
+    XID window_id = FakeClientID(0);
     int error = Success;
     WindowPtr window = dixCreateWindow(window_id, screen->root, 20, 30, 128, 64, 0,
                                        InputOutput, 0, NULL,
