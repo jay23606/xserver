@@ -49,7 +49,18 @@ static uint64_t test_snapshot_revision;
 static unsigned int test_snapshot_count;
 static unsigned int test_destroy_calls;
 static bool test_failed;
-static ClientRec test_client;
+static ClientPtr test_client;
+static bool test_skip_close_connection;
+
+void __real_CloseDownConnection(ClientPtr client);
+void __wrap_CloseDownConnection(ClientPtr client);
+
+void __wrap_CloseDownConnection(ClientPtr client)
+{
+    if (!test_skip_close_connection) {
+        __real_CloseDownConnection(client);
+    }
+}
 
 /** @brief Abort the integration test with a diagnostic. */
 static void test_fail(const char *reason) _X_NORETURN;
@@ -249,7 +260,7 @@ static void test_draw(WindowPtr window, ScreenPtr screen)
     values[0].val = GXcopy;
     values[1].val = 0xff;
     values[2].val = FillSolid;
-    TEST_CHECK(ChangeGC(&test_client, gc, GCFunction | GCForeground | GCFillStyle,
+    TEST_CHECK(ChangeGC(test_client, gc, GCFunction | GCForeground | GCFillStyle,
                         values) == Success, "ChangeGC failed");
 
     ValidateGC((DrawablePtr) window, gc);
@@ -278,27 +289,30 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(IrisScreenSetSurfaceCapabilities(screen,
                                                 IRIS_SURFACE_CAP_REQUIRED),
                "full test backend capability registration failed");
-    InitClient(&test_client, 1, NULL);
-    TEST_CHECK(InitClientResources(&test_client),
+    test_client = dixAllocateObjectWithPrivates(ClientRec, PRIVATE_CLIENT);
+    TEST_CHECK(test_client != NULL, "test Client allocation failed");
+    InitClient(test_client, 1, NULL);
+    TEST_CHECK(InitClientResources(test_client),
                "test Client resource initialization failed");
-    clients[1] = &test_client;
+    test_client->closeDownMode = RetainPermanent;
+    clients[1] = test_client;
     currentMaxClients = 2;
 
-    XID window_id = FakeClientID(test_client.index);
+    XID window_id = FakeClientID(test_client->index);
     int error = Success;
     WindowPtr window = dixCreateWindow(window_id, screen->root, 20, 30, 128, 64, 0,
                                        InputOutput, 0, NULL,
-                                       screen->root->drawable.depth, &test_client,
+                                       screen->root->drawable.depth, test_client,
                                        CopyFromParent, &error);
     TEST_CHECK(window && error == Success, "dixCreateWindow failed");
     TEST_CHECK(AddResource(window_id, X11_RESTYPE_WINDOW, window),
                "window resource registration failed");
-    TEST_CHECK(MapWindow(window, &test_client) == Success && window->viewable,
+    TEST_CHECK(MapWindow(window, test_client) == Success && window->viewable,
                "MapWindow failed");
-    TEST_CHECK(compRedirectWindow(&test_client, window,
+    TEST_CHECK(compRedirectWindow(test_client, window,
                                   CompositeRedirectManual) == Success,
                "manual Composite redirection failed");
-    TEST_CHECK(CompositeWindowManualRedirectOwner(&test_client, window),
+    TEST_CHECK(CompositeWindowManualRedirectOwner(test_client, window),
                "server client does not own manual Composite redirection");
     PixmapPtr backing = screen->GetWindowPixmap(window);
     TEST_CHECK(backing &&
@@ -324,10 +338,10 @@ static void test_run(ScreenPtr screen)
     IrisPixelFormatPtr format = IrisPixelFormatCreatePacked(
         test_pixel_format_matches, &packed);
     TEST_CHECK(format != NULL, "PixelFormat creation failed");
-    XID context_id = FakeClientID(test_client.index);
-    IrisContextPtr context = IrisContextCreate(&test_client, context_id, screen);
+    XID context_id = FakeClientID(test_client->index);
+    IrisContextPtr context = IrisContextCreate(test_client, context_id, screen);
     TEST_CHECK(context != NULL, "IRIS Context creation failed");
-    IrisSurfacePtr surface = IrisSurfaceSubscribe(context, &test_client, window,
+    IrisSurfacePtr surface = IrisSurfaceSubscribe(context, test_client, window,
                                                   description, format,
                                                   IRIS_ALPHA_NONE);
     TEST_CHECK(surface != NULL, "IRIS Surface subscription failed");
@@ -376,32 +390,27 @@ static void test_run(ScreenPtr screen)
                "snapshot Generation geometry differs from the Composite backing Pixmap");
     IrisBufferExportRec export;
     uint64_t token = 0;
-    TEST_CHECK(IrisFrameGenerationPrepareAcquire(&test_client, context,
+    TEST_CHECK(IrisFrameGenerationPrepareAcquire(test_client, context,
                                                   test_generation, &token,
                                                   &export),
                "production-path Generation lease preparation failed");
-    TEST_CHECK(IrisFrameGenerationAbortAcquire(&test_client, token, true),
+    TEST_CHECK(IrisFrameGenerationAbortAcquire(test_client, token, true),
                "production-path partial-publication quarantine failed");
 
-    FreeResource(window_id, X11_RESTYPE_NONE);
-    void *resource = NULL;
-    TEST_CHECK(dixLookupResourceByType(&resource, window_id,
-                                       X11_RESTYPE_WINDOW, serverClient,
-                                       DixReadAccess) != Success,
-               "test Window resource survived cleanup");
-
     TestBufferRec *saved_buffer = test_buffer;
-    NewClientInfoRec clientinfo = { .client = &test_client };
-    test_client.clientState = ClientStateRetained;
-    CallCallbacks(&ClientStateCallback, &clientinfo);
-    TEST_CHECK(IrisContextLookup(&test_client, context_id) == NULL,
+    test_skip_close_connection = true;
+    CloseDownClient(test_client);
+    TEST_CHECK(test_client->clientGone &&
+               test_client->clientState == ClientStateRetained,
+               "CloseDownClient did not retain the test Client");
+    TEST_CHECK(IrisContextLookup(test_client, context_id) == NULL,
                "ClientStateRetained did not destroy the IRIS Context");
     TEST_CHECK(test_destroy_calls == 1 && test_buffer == saved_buffer &&
                saved_buffer->magic == TEST_BUFFER_MAGIC,
                "failed client-disconnect destroy changed the producer object");
 
-    test_client.clientState = ClientStateGone;
-    CallCallbacks(&ClientStateCallback, &clientinfo);
+    CloseDownClient(test_client);
+    test_skip_close_connection = false;
     TEST_CHECK(test_destroy_calls == 1,
                "ClientStateGone retried a lease with a recycled ClientPtr");
 
@@ -413,8 +422,9 @@ static void test_run(ScreenPtr screen)
 
     IrisFrameGenerationUnref(test_generation);
     test_generation = NULL;
-    clients[1] = NULL;
-    currentMaxClients = 1;
+    test_client = NULL;
+    TEST_CHECK(clients[1] == NULL && currentMaxClients == 1,
+               "CloseDownClient did not release the test Client");
 
     TEST_CHECK(IrisScreenUnregisterQueueDrain(screen),
                "third unregister did not complete after Context cleanup");
