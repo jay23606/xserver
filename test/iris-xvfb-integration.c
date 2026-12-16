@@ -432,18 +432,18 @@ static void test_run(ScreenPtr screen)
     exit(0);
 }
 
-/** @brief Run the integration test after the real root Window is initialized. */
-static void test_post_init_root_window(CallbackListPtr *pcbl,
-                                       void *closure, void *call_data)
+/** @brief Run the integration test after core input devices are ready. */
+static void test_post_init_input(CallbackListPtr *pcbl,
+                                 void *closure, void *call_data)
 {
     ScreenPtr screen = call_data;
 
-    fprintf(stderr, "IRIS TEST: PostInitRootWindow callback screen=%p\\n", (void *) screen);
+    fprintf(stderr, "IRIS TEST: PostInitInput callback screen=%p\\n", (void *) screen);
     if (!screen || screen->myNum != 0) {
         return;
     }
 
-    DeleteCallback(pcbl, test_post_init_root_window, closure);
+    DeleteCallback(pcbl, test_post_init_input, closure);
     test_run(screen);
 }
 
@@ -451,8 +451,8 @@ static void test_post_init_root_window(CallbackListPtr *pcbl,
 void IrisXvfbIntegrationExtensionInit(void)
 {
     fprintf(stderr, "IRIS TEST: extension init\\n");
-    if (!AddCallback(&PostInitRootWindowCallback,
-                     test_post_init_root_window, NULL)) {
-        FatalError("IRIS Xvfb integration test: PostInitRootWindow callback registration failed\n");
+    if (!AddCallback(&PostInitInputCallback,
+                     test_post_init_input, NULL)) {
+        FatalError("IRIS Xvfb integration test: PostInitInput callback registration failed\n");
     }
 }

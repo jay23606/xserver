@@ -134,6 +134,7 @@ extern void Dispatch(void);
 
 CallbackListPtr RootWindowFinalizeCallback = NULL;
 CallbackListPtr PostInitRootWindowCallback = NULL;
+CallbackListPtr PostInitInputCallback = NULL;
 
 int
 dix_main(int argc, char *argv[], char *envp[])
@@ -265,6 +266,9 @@ dix_main(int argc, char *argv[], char *envp[])
     InitCoreDevices();
     InitInput(argc, argv);
     InitAndStartDevices();
+    DIX_FOR_EACH_SCREEN({
+        CallCallbacks(&PostInitInputCallback, walkScreen);
+    });
     LogMessageVerb(X_INFO, 1, "Input(s) initialized\n");
 
     ReserveClientIds(serverClient);
