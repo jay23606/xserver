@@ -43,7 +43,7 @@ xvfb_iris_integration_server = executable(
     c_args: ['-DIRIS_XVFB_INTEGRATION_TEST'],
     include_directories: inc,
     dependencies: common_dep,
-    link_args: ['-Wl,-wrap,CloseDownConnection'],
+    link_args: ['-Wl,-wrap,CloseDownConnection', '-Wl,-wrap,WriteFdToClient'],
     link_with: [
         vfb_glamor,
         libxserver_main,

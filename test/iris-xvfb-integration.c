@@ -7,6 +7,7 @@
 
 #include <dix-config.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +29,7 @@
 #include "pixmapstr.h"
 #include "scrnintstr.h"
 #include "os.h"
+#include "os/Xtrans.h"
 #include "Xext/composite/compositeext_intern.h"
 #include "Xext/composite/compositeext_priv.h"
 #include "Xext/iris/iris_priv.h"
@@ -51,6 +53,35 @@ static unsigned int test_destroy_calls;
 static bool test_failed;
 static ClientPtr test_client;
 static bool test_skip_close_connection;
+static bool test_writefd_inject_failure;
+static unsigned int test_writefd_calls;
+static int test_writefd_queued_fd = -1;
+static int test_writefd_failed_fd = -1;
+
+int __real_WriteFdToClient(ClientPtr client, int fd, Bool do_close);
+int __wrap_WriteFdToClient(ClientPtr client, int fd, Bool do_close);
+
+int __wrap_WriteFdToClient(ClientPtr client, int fd, Bool do_close)
+{
+    if (!test_writefd_inject_failure) {
+        return __real_WriteFdToClient(client, fd, do_close);
+    }
+
+    test_writefd_calls++;
+    if (do_close != TRUE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (test_writefd_calls == 1) {
+        test_writefd_queued_fd = fd;
+        return 0;
+    }
+
+    test_writefd_failed_fd = fd;
+    errno = EIO;
+    dixMarkClientException(client);
+    return -1;
+}
 
 void __real_CloseDownConnection(ClientPtr client);
 void __wrap_CloseDownConnection(ClientPtr client);
@@ -394,8 +425,35 @@ static void test_run(ScreenPtr screen)
                                                   test_generation, &token,
                                                   &export),
                "production-path Generation lease preparation failed");
+#if XTRANS_SEND_FDS
+    test_writefd_calls = 0;
+    test_writefd_queued_fd = -1;
+    test_writefd_failed_fd = -1;
+    test_writefd_inject_failure = true;
+    TEST_CHECK(!IrisFrameGenerationSendAcquireFDs(test_client, token),
+               "partial FD publication unexpectedly succeeded");
+    test_writefd_inject_failure = false;
+    TEST_CHECK(test_writefd_calls == 2 && test_writefd_queued_fd >= 0 &&
+               test_writefd_failed_fd >= 0,
+               "FD publication did not fail after queuing its first descriptor");
+    int queued_flags = fcntl(test_writefd_queued_fd, F_GETFD);
+    TEST_CHECK(queued_flags >= 0 && (queued_flags & FD_CLOEXEC) != 0,
+               "queued FD duplicate is not close-on-exec");
+    errno = 0;
+    TEST_CHECK(fcntl(test_writefd_failed_fd, F_GETFD) < 0 && errno == EBADF,
+               "failed FD append did not close its unqueued duplicate");
+    errno = 0;
+    TEST_CHECK(fcntl(export.object_fds[0], F_GETFD) < 0 && errno == EBADF,
+               "publication failure retained the exported object FD");
+    errno = 0;
+    TEST_CHECK(fcntl(export.producer_fence_fd, F_GETFD) < 0 && errno == EBADF,
+               "publication failure retained the producer fence FD");
+    close(test_writefd_queued_fd);
+    test_writefd_queued_fd = -1;
+#else
     TEST_CHECK(IrisFrameGenerationAbortAcquire(test_client, token, true),
                "production-path partial-publication quarantine failed");
+#endif
 
     TestBufferRec *saved_buffer = test_buffer;
     test_skip_close_connection = true;
