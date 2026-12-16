@@ -1049,12 +1049,9 @@ DeleteWindow(void *value, XID wid)
     WindowPtr pParent;
     WindowPtr pWin = (WindowPtr) value;
 
-    ErrorF("IRIS TEST: DeleteWindow before UnmapWindow\n");
     UnmapWindow(pWin, FALSE);
-    ErrorF("IRIS TEST: DeleteWindow after UnmapWindow\n");
 
     CrushTree(pWin);
-    ErrorF("IRIS TEST: DeleteWindow after CrushTree\n");
 
     pParent = pWin->parent;
     if (wid && pParent && SubStrSend(pWin, pParent)) {
@@ -1063,9 +1060,7 @@ DeleteWindow(void *value, XID wid)
         DeliverEvents(pWin, &event, 1, NullWindow);
     }
 
-    ErrorF("IRIS TEST: DeleteWindow before FreeWindowResources\n");
     FreeWindowResources(pWin);
-    ErrorF("IRIS TEST: DeleteWindow after FreeWindowResources\n");
     if (pParent) {
         if (pParent->firstChild == pWin)
             pParent->firstChild = pWin->nextSib;
@@ -2763,13 +2758,8 @@ UnrealizeTree(WindowPtr pWin, Bool fromConfigure)
     MarkUnrealizedWindowProcPtr MarkUnrealizedWindow;
 
     MarkUnrealizedWindow = pWin->drawable.pScreen->MarkUnrealizedWindow;
-    ErrorF("IRIS TEST: UnrealizeTree screen=%p mark=%p unrealize=%p\n",
-           (void *) pWin->drawable.pScreen, (void *) MarkUnrealizedWindow,
-           (void *) pWin->drawable.pScreen->UnrealizeWindow);
     pChild = pWin;
     while (1) {
-        ErrorF("IRIS TEST: UnrealizeTree child=%p realized=%d viewable=%d\n",
-               (void *) pChild, pChild->realized, pChild->viewable);
         if (pChild->realized) {
             pChild->visibility = VisibilityNotViewable;
 #ifdef XINERAMA
@@ -2784,17 +2774,11 @@ UnrealizeTree(WindowPtr pWin, Bool fromConfigure)
                     win->u.win.visibility = VisibilityNotViewable;
             }
 #endif /* XINERAMA */
-            ErrorF("IRIS TEST: UnrealizeTree before screen hook\n");
             dixScreenRaiseUnrealizeWindow(pChild);
-            ErrorF("IRIS TEST: UnrealizeTree after screen hook realized=%d\n",
-                   pChild->realized);
             DeleteWindowFromAnyEvents(pChild, FALSE);
-            ErrorF("IRIS TEST: UnrealizeTree after event cleanup\n");
             if (pChild->viewable) {
                 pChild->viewable = FALSE;
-                ErrorF("IRIS TEST: UnrealizeTree before MarkUnrealizedWindow\n");
                 (*MarkUnrealizedWindow) (pChild, pWin, fromConfigure);
-                ErrorF("IRIS TEST: UnrealizeTree after MarkUnrealizedWindow\n");
                 pChild->drawable.serialNumber = NEXT_SERIAL_NUMBER;
             }
             if (pChild->firstChild) {
@@ -2837,27 +2821,19 @@ UnmapWindow(WindowPtr pWin, Bool fromConfigure)
     ScreenPtr pScreen = pWin->drawable.pScreen;
     WindowPtr pLayerWin = pWin;
 
-    ErrorF("IRIS TEST: UnmapWindow state mapped=%d realized=%d viewable=%d parent=%p screen=%p mark=%p markwin=%p validate=%p expose=%p\\n", pWin->mapped, wasRealized, wasViewable, (void *) pWin->parent, (void *) pScreen, (void *) pScreen->MarkOverlappedWindows, (void *) pScreen->MarkWindow, (void *) pScreen->ValidateTree, (void *) pScreen->HandleExposures);
     if ((!pWin->mapped) || (!(pParent = pWin->parent)))
         return Success;
     if (SubStrSend(pWin, pParent)) {
-        ErrorF("IRIS TEST: UnmapWindow before DeliverUnmapNotify\\n");
         DeliverUnmapNotify(pWin, fromConfigure);
-        ErrorF("IRIS TEST: UnmapWindow after DeliverUnmapNotify\\n");
     }
     if (wasViewable && !fromConfigure) {
         pWin->valdata = UnmapValData;
-        ErrorF("IRIS TEST: UnmapWindow before MarkOverlappedWindows\\n");
         (*pScreen->MarkOverlappedWindows) (pWin, pWin->nextSib, &pLayerWin);
-        ErrorF("IRIS TEST: UnmapWindow after MarkOverlappedWindows layer=%p parent=%p\\n", (void *) pLayerWin, (void *) pLayerWin->parent);
         (*pScreen->MarkWindow) (pLayerWin->parent);
-        ErrorF("IRIS TEST: UnmapWindow after MarkWindow\\n");
     }
     pWin->mapped = FALSE;
     if (wasRealized) {
-        ErrorF("IRIS TEST: UnmapWindow before UnrealizeTree\\n");
         UnrealizeTree(pWin, fromConfigure);
-        ErrorF("IRIS TEST: UnmapWindow after UnrealizeTree\\n");
     }
     if (wasViewable && !fromConfigure) {
         (*pScreen->ValidateTree) (pLayerWin->parent, pWin, VTUnmap);

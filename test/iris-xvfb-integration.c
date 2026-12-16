@@ -264,20 +264,16 @@ static void test_run(ScreenPtr screen) _X_NORETURN;
 
 static void test_run(ScreenPtr screen)
 {
-    fprintf(stderr, "IRIS TEST: entered test_run\\n");
-    TEST_CHECK(screen && screen->root, "PostInitRootWindow supplied no root");
-    fprintf(stderr, "IRIS TEST: registering queue drain\\n");
+    TEST_CHECK(screen && screen->root, "PostInitInput supplied no root");
     TEST_CHECK(IrisScreenRegisterQueueDrain(screen, test_finish_queue),
                "queue-drain backend registration failed");
     TEST_CHECK(IrisScreenRegisterSnapshotProcessor(screen, test_process_snapshot,
                                                    test_quiesce),
                "snapshot processor registration failed");
-    fprintf(stderr, "IRIS TEST: registering buffer handoff\\n");
     TEST_CHECK(IrisScreenRegisterBufferHandoff(screen, test_export_buffer,
                                                test_queue_release_fence,
                                                test_destroy_buffer),
                "buffer handoff registration failed");
-    fprintf(stderr, "IRIS TEST: setting capabilities\\n");
     TEST_CHECK(IrisScreenSetSurfaceCapabilities(screen,
                                                 IRIS_SURFACE_CAP_REQUIRED),
                "full test backend capability registration failed");
@@ -287,7 +283,6 @@ static void test_run(ScreenPtr screen)
                                        InputOutput, 0, NULL,
                                        screen->root->drawable.depth, serverClient,
                                        CopyFromParent, &error);
-    fprintf(stderr, "IRIS TEST: created Window attempt\\n");
     TEST_CHECK(window && error == Success, "dixCreateWindow failed");
     TEST_CHECK(AddResource(window_id, X11_RESTYPE_WINDOW, window),
                "window resource registration failed");
@@ -325,7 +320,6 @@ static void test_run(ScreenPtr screen)
     XID context_id = FakeClientID(0);
     IrisContextPtr context = IrisContextCreate(serverClient, context_id, screen);
     TEST_CHECK(context != NULL, "IRIS Context creation failed");
-    fprintf(stderr, "IRIS TEST: subscribing Surface\\n");
     IrisSurfacePtr surface = IrisSurfaceSubscribe(context, serverClient, window,
                                                   description, format,
                                                   IRIS_ALPHA_NONE);
@@ -382,9 +376,7 @@ static void test_run(ScreenPtr screen)
     TEST_CHECK(IrisFrameGenerationAbortAcquire(serverClient, token, true),
                "production-path partial-publication quarantine failed");
 
-    fprintf(stderr, "IRIS TEST: before Window destruction\\n");
     FreeResource(window_id, X11_RESTYPE_NONE);
-    fprintf(stderr, "IRIS TEST: after Window destruction\\n");
     void *resource = NULL;
     TEST_CHECK(dixLookupResourceByType(&resource, window_id,
                                        X11_RESTYPE_WINDOW, serverClient,
@@ -407,10 +399,7 @@ static void test_run(ScreenPtr screen)
 
     IrisFrameGenerationUnref(test_generation);
     test_generation = NULL;
-    ErrorF("IRIS TEST: before Context destruction\n");
-    fprintf(stderr, "IRIS TEST: before Context destruction\\n");
     IrisContextDestroy(context);
-    fprintf(stderr, "IRIS TEST: after Context destruction\\n");
     TEST_CHECK(IrisContextLookup(serverClient, (XID) context_id) == NULL,
                "IRIS Context resource survived cleanup");
 
@@ -422,13 +411,10 @@ static void test_run(ScreenPtr screen)
                "Screen capabilities survived backend unregister");
 
     IrisImageDescriptionUnref(description);
-    ErrorF("IRIS TEST: after description unref\n");
     IrisPixelFormatUnref(format);
-    ErrorF("IRIS TEST: after format unref\n");
 
     TEST_CHECK(test_buffer == NULL && test_generation == NULL,
                "test producer or Generation resources survived cleanup");
-    ErrorF("IRIS TEST: PASS before exit\n");
     exit(0);
 }
 
@@ -438,7 +424,6 @@ static void test_post_init_input(CallbackListPtr *pcbl,
 {
     ScreenPtr screen = call_data;
 
-    fprintf(stderr, "IRIS TEST: PostInitInput callback screen=%p\\n", (void *) screen);
     if (!screen || screen->myNum != 0) {
         return;
     }
@@ -450,7 +435,6 @@ static void test_post_init_input(CallbackListPtr *pcbl,
 /** @brief Register the test callback in this test-only static extension. */
 void IrisXvfbIntegrationExtensionInit(void)
 {
-    fprintf(stderr, "IRIS TEST: extension init\\n");
     if (!AddCallback(&PostInitInputCallback,
                      test_post_init_input, NULL)) {
         FatalError("IRIS Xvfb integration test: PostInitInput callback registration failed\n");

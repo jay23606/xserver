@@ -254,19 +254,12 @@ compUnrealizeWindow(WindowPtr pWin)
     CompScreenPtr cs = GetCompScreen(pScreen);
     bool ret = TRUE;
 
-    ErrorF("IRIS TEST: compUnrealizeWindow screen=%p comp=%p\n",
-           (void *) pScreen, (void *) cs);
     pScreen->UnrealizeWindow = cs->UnrealizeWindow;
-    ErrorF("IRIS TEST: compUnrealizeWindow before IRIS hook\n");
     IrisWindowUnrealizing(pWin);
-    ErrorF("IRIS TEST: compUnrealizeWindow after IRIS hook\n");
     compCheckRedirect(pWin);
-    ErrorF("IRIS TEST: compUnrealizeWindow after redirect check base=%p\n",
-           (void *) pScreen->UnrealizeWindow);
     if (!(*pScreen->UnrealizeWindow) (pWin)) {
         ret = FALSE;
     }
-    ErrorF("IRIS TEST: compUnrealizeWindow after base hook\n");
     cs->UnrealizeWindow = pScreen->UnrealizeWindow;
     pScreen->UnrealizeWindow = compUnrealizeWindow;
     return ret;
@@ -582,13 +575,9 @@ void compWindowDestroy(CallbackListPtr *pcbl, ScreenPtr pScreen, WindowPtr pWin)
     CompWindowPtr cw;
     CompSubwindowsPtr csw;
 
-    ErrorF("IRIS TEST: compWindowDestroy entry\n");
     while ((cw = GetCompWindow(pWin))) {
-        ErrorF("IRIS TEST: compWindowDestroy before client resource %p\n", (void *) cw->clients);
         FreeResource(cw->clients->id, X11_RESTYPE_NONE);
-        ErrorF("IRIS TEST: compWindowDestroy after client resource\n");
     }
-    ErrorF("IRIS TEST: compWindowDestroy after clients\n");
     while ((csw = GetCompSubwindows(pWin))) {
         FreeResource(csw->clients->id, X11_RESTYPE_NONE);
     }
