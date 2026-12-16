@@ -2763,8 +2763,13 @@ UnrealizeTree(WindowPtr pWin, Bool fromConfigure)
     MarkUnrealizedWindowProcPtr MarkUnrealizedWindow;
 
     MarkUnrealizedWindow = pWin->drawable.pScreen->MarkUnrealizedWindow;
+    ErrorF("IRIS TEST: UnrealizeTree screen=%p mark=%p unrealize=%p\n",
+           (void *) pWin->drawable.pScreen, (void *) MarkUnrealizedWindow,
+           (void *) pWin->drawable.pScreen->UnrealizeWindow);
     pChild = pWin;
     while (1) {
+        ErrorF("IRIS TEST: UnrealizeTree child=%p realized=%d viewable=%d\n",
+               (void *) pChild, pChild->realized, pChild->viewable);
         if (pChild->realized) {
             pChild->visibility = VisibilityNotViewable;
 #ifdef XINERAMA
@@ -2779,11 +2784,17 @@ UnrealizeTree(WindowPtr pWin, Bool fromConfigure)
                     win->u.win.visibility = VisibilityNotViewable;
             }
 #endif /* XINERAMA */
+            ErrorF("IRIS TEST: UnrealizeTree before screen hook\n");
             dixScreenRaiseUnrealizeWindow(pChild);
+            ErrorF("IRIS TEST: UnrealizeTree after screen hook realized=%d\n",
+                   pChild->realized);
             DeleteWindowFromAnyEvents(pChild, FALSE);
+            ErrorF("IRIS TEST: UnrealizeTree after event cleanup\n");
             if (pChild->viewable) {
                 pChild->viewable = FALSE;
+                ErrorF("IRIS TEST: UnrealizeTree before MarkUnrealizedWindow\n");
                 (*MarkUnrealizedWindow) (pChild, pWin, fromConfigure);
+                ErrorF("IRIS TEST: UnrealizeTree after MarkUnrealizedWindow\n");
                 pChild->drawable.serialNumber = NEXT_SERIAL_NUMBER;
             }
             if (pChild->firstChild) {

@@ -254,12 +254,19 @@ compUnrealizeWindow(WindowPtr pWin)
     CompScreenPtr cs = GetCompScreen(pScreen);
     bool ret = TRUE;
 
+    ErrorF("IRIS TEST: compUnrealizeWindow screen=%p comp=%p\n",
+           (void *) pScreen, (void *) cs);
     pScreen->UnrealizeWindow = cs->UnrealizeWindow;
+    ErrorF("IRIS TEST: compUnrealizeWindow before IRIS hook\n");
     IrisWindowUnrealizing(pWin);
+    ErrorF("IRIS TEST: compUnrealizeWindow after IRIS hook\n");
     compCheckRedirect(pWin);
+    ErrorF("IRIS TEST: compUnrealizeWindow after redirect check base=%p\n",
+           (void *) pScreen->UnrealizeWindow);
     if (!(*pScreen->UnrealizeWindow) (pWin)) {
         ret = FALSE;
     }
+    ErrorF("IRIS TEST: compUnrealizeWindow after base hook\n");
     cs->UnrealizeWindow = pScreen->UnrealizeWindow;
     pScreen->UnrealizeWindow = compUnrealizeWindow;
     return ret;
